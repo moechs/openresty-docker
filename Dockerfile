@@ -298,7 +298,7 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
     && cd /tmp \
     && apk del .build-deps \
     && rm -rf /tmp/* \
-    && rm -rf /var/cache/apk/* /etc/nginx/logs \
+    && rm -rf /var/cache/apk/* /var/log/apk.log /etc/nginx/logs \
     && ln -sf /usr/share/zoneinfo/${TZ} /etc/localtime \
     && ln -sf /dev/stdout /var/log/openresty/access.log \
     && ln -sf /dev/stderr /var/log/openresty/error.log \
