@@ -66,9 +66,6 @@ function _M.handle()
     local c = var.clientip
     local explicit = c and c ~= '' and lower(c) ~= 'ip'
     local ip = explicit and c or var.remote_addr
-    if not explicit then
-        var.clientip = ip
-    end
 
     local kind, v4 = classify(ip)
     if not kind then
@@ -77,6 +74,8 @@ function _M.handle()
         ngx.say('invalid ip')
         return
     end
+
+    var.geo_source = ip
 
     local area, isp = '', ''
     if kind == 4 then
