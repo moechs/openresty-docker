@@ -215,24 +215,22 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
     && nginx_version="$(printf '%s\n' "${RESTY_VERSION}" | cut -d. -f1-3)" \
     && nginx_src="$(find bundle -maxdepth 1 -type d -name 'nginx-*' -print -quit)" \
     && test -n "${nginx_src}" \
+    && echo "Applying common Nginx patches" \
+    && for patch_file in /tmp/nginx-patches/common/*.patch; do \
+         [ -f "${patch_file}" ] || continue; \
+         echo "Applying $(basename "${patch_file}")"; \
+         patch --batch --forward -p1 -d "${nginx_src}" < "${patch_file}" \
+           || { echo "ERROR: Failed to apply ${patch_file}" >&2; exit 1; }; \
+       done \
     && patch_dir="/tmp/nginx-patches/${nginx_version}" \
     && if [ -d "${patch_dir}" ]; then \
-         echo "Checking Nginx patches for ${nginx_version}"; \
          for patch_file in "${patch_dir}"/*.patch; do \
            [ -f "${patch_file}" ] || continue; \
-           echo "Applying patch: $(basename "${patch_file}")"; \
-           patch --batch -p1 -d "${nginx_src}" < "${patch_file}" \
+           echo "Applying $(basename "${patch_file}")"; \
+           patch --batch --forward -p1 -d "${nginx_src}" < "${patch_file}" \
              || { echo "ERROR: Failed to apply ${patch_file}" >&2; exit 1; }; \
          done; \
-       else \
-         echo "No Nginx patches found for ${nginx_version}"; \
        fi \
-    && sed -i 's#openresty#OWS#g' bundle/nginx-*/src/core/nginx.h \
-    && sed -i 's#openresty#OWS#g' bundle/nginx-*/src/http/ngx_http_header_filter_module.c \
-    && sed -i 's#openresty#OWS#g' bundle/nginx-*/src/http/ngx_http_special_response.c \
-    && sed -i 's#server: nginx#server: ows#g' bundle/nginx-*/src/http/v2/ngx_http_v2_filter_module.c \
-    && sed -i 's#nginx\[8\] = "\\x87\\x3d\\x65\\xaa\\xc2\\xa1\\x3e\\xbf"#nginx\[4\] = "\\x83\\xd5\\xcb\\x77"#g' bundle/nginx-*/src/http/v2/ngx_http_v2_filter_module.c \
-    && sed -i 's#nginx\[8\] = { 0x87, 0x3d, 0x65, 0xaa, 0xc2, 0xa1, 0x3e, 0xbf}#nginx\[4\] = { 0x83, 0xd5, 0xcb, 0x77}#g' bundle/nginx-*/src/http/v2/ngx_http_v2_filter_module.c \
     && curl -fSL https://github.com/yaoweibin/ngx_http_substitutions_filter_module/archive/${NGINX_SUBSTITUTIONS}.tar.gz -o ngx_http_substitutions_filter_module-${NGINX_SUBSTITUTIONS}.tar.gz \
     && tar xzf ngx_http_substitutions_filter_module-${NGINX_SUBSTITUTIONS}.tar.gz \
     && curl -fSL https://github.com/leev/ngx_http_geoip2_module/archive/${GEOIP2_VERSION}.tar.gz -o ngx_http_geoip2_module-${GEOIP2_VERSION}.tar.gz \

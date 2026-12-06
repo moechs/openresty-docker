@@ -1,0 +1,85 @@
+diff --git a/src/core/nginx.h b/src/core/nginx.h
+index 416a007..d3b17c4 100644
+--- a/src/core/nginx.h
++++ b/src/core/nginx.h
+@@ -11,7 +11,7 @@
+ 
+ #define nginx_version      1031009
+ #define NGINX_VERSION      "1.31.9"
+-#define NGINX_VER          "openresty/" NGINX_VERSION ".1"
++#define NGINX_VER          "OWS/" NGINX_VERSION ".1"
+ 
+ #ifdef NGX_BUILD
+ #define NGINX_VER_BUILD    NGINX_VER " (" NGX_BUILD ")"
+diff --git a/src/http/ngx_http_header_filter_module.c b/src/http/ngx_http_header_filter_module.c
+index fb63a20..8ce5ac7 100644
+--- a/src/http/ngx_http_header_filter_module.c
++++ b/src/http/ngx_http_header_filter_module.c
+@@ -47,7 +47,7 @@ ngx_module_t  ngx_http_header_filter_module = {
+ };
+ 
+ 
+-static u_char ngx_http_server_string[] = "Server: openresty" CRLF;
++static u_char ngx_http_server_string[] = "Server: OWS" CRLF;
+ static u_char ngx_http_server_full_string[] = "Server: " NGINX_VER CRLF;
+ static u_char ngx_http_server_build_string[] = "Server: " NGINX_VER_BUILD CRLF;
+ 
+diff --git a/src/http/ngx_http_special_response.c b/src/http/ngx_http_special_response.c
+index 440683e..d2d27ae 100644
+--- a/src/http/ngx_http_special_response.c
++++ b/src/http/ngx_http_special_response.c
+@@ -33,7 +33,7 @@ static u_char ngx_http_error_build_tail[] =
+ 
+ 
+ static u_char ngx_http_error_tail[] =
+-"<hr><center>openresty</center>" CRLF
++"<hr><center>OWS</center>" CRLF
+ "</body>" CRLF
+ "</html>" CRLF
+ ;
+diff --git a/src/http/v2/ngx_http_v2_filter_module.c b/src/http/v2/ngx_http_v2_filter_module.c
+index 7752b3e..0ef72f7 100644
+--- a/src/http/v2/ngx_http_v2_filter_module.c
++++ b/src/http/v2/ngx_http_v2_filter_module.c
+@@ -120,7 +120,7 @@ ngx_http_v2_header_filter(ngx_http_request_t *r)
+     ngx_http_core_srv_conf_t  *cscf;
+     u_char                     addr[NGX_SOCKADDR_STRLEN];
+ 
+-    static const u_char nginx[8] = { 0x87, 0x3d, 0x65, 0xaa, 0xc2, 0xa1, 0x3e, 0xbf};
++    static const u_char nginx[4] = { 0x83, 0xd5, 0xcb, 0x77};
+ #if (NGX_HTTP_GZIP)
+     static const u_char accept_encoding[12] = {
+         0x8b, 0x84, 0x84, 0x2d, 0x69, 0x5b, 0x05, 0x44, 0x3c, 0x86, 0xaa, 0x6f
+@@ -456,7 +456,7 @@ ngx_http_v2_header_filter(ngx_http_request_t *r)
+ 
+         } else {
+             ngx_log_debug0(NGX_LOG_DEBUG_HTTP, fc->log, 0,
+-                           "http2 output header: \"server: nginx\"");
++                           "http2 output header: \"server: OWS\"");
+         }
+ 
+         *pos++ = ngx_http_v2_inc_indexed(NGX_HTTP_V2_SERVER_INDEX);
+diff --git a/src/http/v3/ngx_http_v3_filter_module.c b/src/http/v3/ngx_http_v3_filter_module.c
+index cc8a152..3c66360 100644
+--- a/src/http/v3/ngx_http_v3_filter_module.c
++++ b/src/http/v3/ngx_http_v3_filter_module.c
+@@ -169,7 +169,7 @@ ngx_http_v3_header_filter(ngx_http_request_t *r)
+             n = sizeof(NGINX_VER_BUILD) - 1;
+ 
+         } else {
+-            n = sizeof("openresty") - 1;
++            n = sizeof("OWS") - 1;
+         }
+ 
+         len += ngx_http_v3_encode_field_lri(NULL, 0,
+@@ -352,8 +352,8 @@ ngx_http_v3_header_filter(ngx_http_request_t *r)
+             n = sizeof(NGINX_VER_BUILD) - 1;
+ 
+         } else {
+-            p = (u_char *) "openresty";
+-            n = sizeof("openresty") - 1;
++            p = (u_char *) "OWS";
++            n = sizeof("OWS") - 1;
+         }
+ 
+         ngx_log_debug2(NGX_LOG_DEBUG_HTTP, c->log, 0,
