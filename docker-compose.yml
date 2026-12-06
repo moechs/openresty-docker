@@ -1,0 +1,12 @@
+services:
+  nginx:
+    container_name: nginx
+    hostname: nginx
+    image: docker.io/moechs/openresty:latest
+    restart: unless-stopped
+    stop_signal: SIGINT
+    network_mode: host
+    #volumes:
+    #  - ./nginx/modules:/etc/nginx/modules
+    #  - ./nginx/conf.d:/etc/nginx/conf.d
+    #  - ./nginx/vhost:/etc/nginx/vhost 
