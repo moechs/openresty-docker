@@ -131,6 +131,8 @@ ENV PKG_CONFIG_PATH=/usr/local/openresty/luajit/lib/pkgconfig:/usr/local/openres
 ENV LUA_PATH="/etc/nginx/lua/?.ljbc;/usr/local/openresty/site/lualib/?.ljbc;/usr/local/openresty/site/lualib/?/init.ljbc;/usr/local/openresty/lualib/?.ljbc;/usr/local/openresty/lualib/?/init.ljbc;/etc/nginx/lua/?.lua;/usr/local/openresty/site/lualib/?.lua;/usr/local/openresty/site/lualib/?/init.lua;/usr/local/openresty/lualib/?.lua;/usr/local/openresty/lualib/?/init.lua;./?.lua;/usr/local/openresty/luajit/share/luajit-2.1/?.lua;/usr/local/share/lua/5.1/?.lua;/usr/local/share/lua/5.1/?/init.lua;/usr/local/openresty/luajit/share/lua/5.1/?.lua;/usr/local/openresty/luajit/share/lua/5.1/?/init.lua"
 ENV LUA_CPATH="/etc/nginx/lua/?.so;/usr/local/openresty/site/lualib/?.so;/usr/local/openresty/lualib/?.so;./?.so;/usr/local/lib/lua/5.1/?.so;/usr/local/openresty/luajit/lib/lua/5.1/?.so;/usr/local/lib/lua/5.1/loadall.so;/usr/local/openresty/luajit/lib/lua/5.1/?.so"
 
+# Nginx source patches, organized by upstream Nginx version
+COPY patches/nginx/ /tmp/nginx-patches/
 
 RUN cd /tmp && apk add --no-cache --virtual .build-deps \
         autoconf \
@@ -210,6 +212,21 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
     && curl -fSL https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz -o openresty-${RESTY_VERSION}.tar.gz \
     && tar xzf openresty-${RESTY_VERSION}.tar.gz \
     && cd /tmp/openresty-${RESTY_VERSION} \
+    && nginx_version="$(printf '%s\n' "${RESTY_VERSION}" | cut -d. -f1-3)" \
+    && nginx_src="$(find bundle -maxdepth 1 -type d -name 'nginx-*' -print -quit)" \
+    && test -n "${nginx_src}" \
+    && patch_dir="/tmp/nginx-patches/${nginx_version}" \
+    && if [ -d "${patch_dir}" ]; then \
+         echo "Checking Nginx patches for ${nginx_version}"; \
+         for patch_file in "${patch_dir}"/*.patch; do \
+           [ -f "${patch_file}" ] || continue; \
+           echo "Applying patch: $(basename "${patch_file}")"; \
+           patch --batch -p1 -d "${nginx_src}" < "${patch_file}" \
+             || { echo "ERROR: Failed to apply ${patch_file}" >&2; exit 1; }; \
+         done; \
+       else \
+         echo "No Nginx patches found for ${nginx_version}"; \
+       fi \
     && sed -i 's#openresty#OWS#g' bundle/nginx-*/src/core/nginx.h \
     && sed -i 's#openresty#OWS#g' bundle/nginx-*/src/http/ngx_http_header_filter_module.c \
     && sed -i 's#openresty#OWS#g' bundle/nginx-*/src/http/ngx_http_special_response.c \
