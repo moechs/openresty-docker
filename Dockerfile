@@ -327,6 +327,7 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
         /var/cache/openresty/scgi_temp \
         /var/cache/openresty/proxy_cache \
         /var/cache/openresty/auth_cache \
+        /etc/nginx/sets \
     && chown -R nobody:nobody /opt/modsecurity \
         /data \
         /var/log \
