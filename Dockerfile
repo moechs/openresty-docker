@@ -4,7 +4,7 @@
 # https://github.com/openresty/docker-openresty
 
 ARG RESTY_IMAGE_BASE="alpine"
-ARG RESTY_IMAGE_TAG="3.24.4"
+ARG RESTY_IMAGE_TAG="3.25.0"
 
 FROM ${RESTY_IMAGE_BASE}:${RESTY_IMAGE_TAG}
 
@@ -13,7 +13,7 @@ ARG TZ=Asia/Shanghai
 # Docker Build Arguments
 ARG RESTY_VERSION="1.31.9.1"
 
-ARG RESTY_OPENSSL_VERSION="3.5.8"
+ARG RESTY_OPENSSL_VERSION="3.5.10"
 ARG RESTY_OPENSSL_PATCH_VERSION="3.5.5"
 ARG RESTY_OPENSSL_URL_BASE="https://github.com/openssl/openssl/releases/download/openssl-${RESTY_OPENSSL_VERSION}"
 # LEGACY:  "https://www.openssl.org/source/old/1.1.1"
