@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Dockerfile - alpine
 # https://github.com/moechs/openresty-docker
 # Official
@@ -6,7 +7,7 @@
 ARG RESTY_IMAGE_BASE="alpine"
 ARG RESTY_IMAGE_TAG="3.25.1"
 
-FROM ${RESTY_IMAGE_BASE}:${RESTY_IMAGE_TAG}
+FROM ${RESTY_IMAGE_BASE}:${RESTY_IMAGE_TAG} AS builder
 
 ARG TZ=Asia/Shanghai
 
@@ -29,8 +30,8 @@ ARG RESTY_PCRE_BUILD_OPTIONS="--enable-jit --enable-pcre2grep-jit --disable-bsr-
     --enable-percent-zt --disable-rebuild-chartables --enable-shared --disable-static --disable-silent-rules --enable-unicode --disable-valgrind \
     "
 ARG RESTY_PCRE_OPTIONS="--with-pcre-jit"
-
 ARG RESTY_J="1"
+
 
 ARG RESTY_LUAJIT_OPTIONS="--with-luajit-xcflags='-DLUAJIT_NUMMODE=2 -DLUAJIT_ENABLE_LUA52COMPAT'"
 
@@ -131,10 +132,11 @@ ENV PKG_CONFIG_PATH=/usr/local/openresty/luajit/lib/pkgconfig:/usr/local/openres
 ENV LUA_PATH="/etc/nginx/lua/?.ljbc;/usr/local/openresty/site/lualib/?.ljbc;/usr/local/openresty/site/lualib/?/init.ljbc;/usr/local/openresty/lualib/?.ljbc;/usr/local/openresty/lualib/?/init.ljbc;/etc/nginx/lua/?.lua;/usr/local/openresty/site/lualib/?.lua;/usr/local/openresty/site/lualib/?/init.lua;/usr/local/openresty/lualib/?.lua;/usr/local/openresty/lualib/?/init.lua;./?.lua;/usr/local/openresty/luajit/share/luajit-2.1/?.lua;/usr/local/share/lua/5.1/?.lua;/usr/local/share/lua/5.1/?/init.lua;/usr/local/openresty/luajit/share/lua/5.1/?.lua;/usr/local/openresty/luajit/share/lua/5.1/?/init.lua"
 ENV LUA_CPATH="/etc/nginx/lua/?.so;/usr/local/openresty/site/lualib/?.so;/usr/local/openresty/lualib/?.so;./?.so;/usr/local/lib/lua/5.1/?.so;/usr/local/openresty/luajit/lib/lua/5.1/?.so;/usr/local/lib/lua/5.1/loadall.so;/usr/local/openresty/luajit/lib/lua/5.1/?.so"
 
-# Nginx source patches, organized by upstream Nginx version
-COPY patches/nginx/ /tmp/nginx-patches/
+WORKDIR /tmp
 
-RUN cd /tmp && apk add --no-cache --virtual .build-deps \
+# Split dependency builds into separate cached layers so that changes to
+# Nginx patches, modules, or configs do not recompile OpenSSL/PCRE/ModSecurity.
+RUN apk add --no-cache --virtual .build-deps \
         autoconf \
         automake \
         bash \
@@ -181,11 +183,12 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
         wget \
         yajl \
         zlib \
-    && git config --global --add core.compression -1 \
-    && curl -fSL "${RESTY_OPENSSL_URL_BASE}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" -o openssl-${RESTY_OPENSSL_VERSION}.tar.gz \
-    && tar xzf openssl-${RESTY_OPENSSL_VERSION}.tar.gz \
+    && git config --global --add core.compression -1
+
+RUN curl -fSL --retry 3 --retry-delay 2 "${RESTY_OPENSSL_URL_BASE}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" -o openssl.tar.gz \
+    && tar xzf openssl.tar.gz \
     && cd openssl-${RESTY_OPENSSL_VERSION} \
-    && curl -s https://raw.githubusercontent.com/openresty/openresty/master/patches/openssl-${RESTY_OPENSSL_PATCH_VERSION}-sess_set_get_cb_yield.patch | patch -p1 \
+    && curl -fsSL --retry 3 --retry-delay 2 https://raw.githubusercontent.com/openresty/openresty/master/patches/openssl-${RESTY_OPENSSL_PATCH_VERSION}-sess_set_get_cb_yield.patch | patch -p1 \
     && ./config \
       shared zlib -g \
       --prefix=/usr/local/openresty/openssl3 \
@@ -195,10 +198,12 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
     && make -j${RESTY_J} \
     && make -j${RESTY_J} install_sw \
     && cd /tmp \
-    && curl -fSL "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${RESTY_PCRE_VERSION}/pcre2-${RESTY_PCRE_VERSION}.tar.gz" -o pcre2-${RESTY_PCRE_VERSION}.tar.gz \
-    && echo "${RESTY_PCRE_SHA256}  pcre2-${RESTY_PCRE_VERSION}.tar.gz" | shasum -a 256 --check \
-    && tar xzf pcre2-${RESTY_PCRE_VERSION}.tar.gz \
-    && cd /tmp/pcre2-${RESTY_PCRE_VERSION} \
+    && rm -rf openssl.tar.gz openssl-${RESTY_OPENSSL_VERSION}
+
+RUN curl -fSL --retry 3 --retry-delay 2 "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${RESTY_PCRE_VERSION}/pcre2-${RESTY_PCRE_VERSION}.tar.gz" -o pcre2.tar.gz \
+    && echo "${RESTY_PCRE_SHA256}  pcre2.tar.gz" | shasum -a 256 --check \
+    && tar xzf pcre2.tar.gz \
+    && cd pcre2-${RESTY_PCRE_VERSION} \
     && CFLAGS="-g -O3" ./configure \
         --prefix=/usr/local/openresty/pcre2 \
         --libdir=/usr/local/openresty/pcre2/lib \
@@ -206,11 +211,63 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
     && CFLAGS="-g -O3" make -j${RESTY_J} \
     && CFLAGS="-g -O3" make -j${RESTY_J} install \
     && cd /tmp \
+    && rm -rf pcre2.tar.gz pcre2-${RESTY_PCRE_VERSION} \
     && git clone --depth=1 https://github.com/ssdeep-project/ssdeep \
-    && cd ssdeep/ && ./bootstrap && ./configure && make && make install \
+    && cd ssdeep && ./bootstrap && ./configure && make && make install \
+    && cd /tmp && rm -rf ssdeep
+
+# Extract OpenResty and build LuaJIT before ModSecurity (which links against it).
+RUN curl -fSL --retry 3 --retry-delay 2 https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz -o openresty.tar.gz \
+    && tar xzf openresty.tar.gz \
+    && rm -f openresty.tar.gz \
+    && cd /tmp/openresty-${RESTY_VERSION}/bundle/LuaJIT-*/ \
+    && make -j${RESTY_J} TARGET_STRIP=@: CCDEBUG=-g XCFLAGS='-DLUAJIT_NUMMODE=2 -DLUAJIT_ENABLE_LUA52COMPAT' CC=cc PREFIX=/usr/local/openresty/luajit \
+    && make install PREFIX=/usr/local/openresty/luajit
+
+RUN git clone --depth=1 --branch ${MODSECURITY_LIB_VERSION} https://github.com/owasp-modsecurity/ModSecurity.git \
+    && cd ModSecurity/ \
+    && git submodule update --init --recursive --depth=1 \
+    && sed -i '115i LUA_CFLAGS=\"${LUA_CFLAGS} -DWITH_LUA_JIT_2_1\"' build/lua.m4 \
+    && sed -i '117i AC_SUBST(LUA_CFLAGS)' build/lua.m4 \
+    && sed -i '10i LUA_POSSIBLE_LIB_NAMES="luajit"' build/lua.m4 \
+    && sh build.sh \
+    && ./configure \
+      --with-lua=/usr/local/openresty/luajit \
+      --with-pcre2=/usr/local/openresty/pcre2 \
+      --with-yajl=/usr \
+      --disable-doxygen-doc \
+      --disable-doxygen-html \
+      --disable-examples \
+    && make -j${RESTY_J} \
+    && make -j${RESTY_J} install \
+    && mkdir -p /etc/nginx/modsecurity \
+    && cp unicode.mapping /etc/nginx/modsecurity/unicode.mapping \
     && cd /tmp \
-    && curl -fSL https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz -o openresty-${RESTY_VERSION}.tar.gz \
-    && tar xzf openresty-${RESTY_VERSION}.tar.gz \
+    && rm -rf ModSecurity
+
+# Nginx source patches, organized by upstream Nginx version
+COPY patches/nginx/ /tmp/nginx-patches/
+
+RUN cd /tmp/openresty-${RESTY_VERSION} \
+    && curl -fSL --retry 3 --retry-delay 2 https://github.com/yaoweibin/ngx_http_substitutions_filter_module/archive/${NGINX_SUBSTITUTIONS}.tar.gz -o ngx_http_substitutions_filter_module-${NGINX_SUBSTITUTIONS}.tar.gz \
+    && tar xzf ngx_http_substitutions_filter_module-${NGINX_SUBSTITUTIONS}.tar.gz \
+    && rm -f ngx_http_substitutions_filter_module-${NGINX_SUBSTITUTIONS}.tar.gz \
+    && curl -fSL --retry 3 --retry-delay 2 https://github.com/leev/ngx_http_geoip2_module/archive/${GEOIP2_VERSION}.tar.gz -o ngx_http_geoip2_module-${GEOIP2_VERSION}.tar.gz \
+    && tar xzf ngx_http_geoip2_module-${GEOIP2_VERSION}.tar.gz \
+    && rm -f ngx_http_geoip2_module-${GEOIP2_VERSION}.tar.gz \
+    && curl -fSL --retry 3 --retry-delay 2 https://github.com/SpiderLabs/ModSecurity-nginx/archive/v${MODSECURITY_VERSION}.tar.gz -o ModSecurity-nginx-${MODSECURITY_VERSION}.tar.gz \
+    && tar xzf ModSecurity-nginx-${MODSECURITY_VERSION}.tar.gz \
+    && rm -f ModSecurity-nginx-${MODSECURITY_VERSION}.tar.gz \
+    && sed -i 's#printf("hello")#msc_init()#g' ModSecurity-nginx-${MODSECURITY_VERSION}/config \
+    && curl -fSL --retry 3 --retry-delay 2 https://github.com/vozlt/nginx-module-vts/archive/refs/tags/v${NGINX_VTS_VERSION}.tar.gz -o nginx-module-vts-${NGINX_VTS_VERSION}.tar.gz \
+    && tar xzf nginx-module-vts-${NGINX_VTS_VERSION}.tar.gz \
+    && rm -f nginx-module-vts-${NGINX_VTS_VERSION}.tar.gz \
+    && git clone --depth=1 https://github.com/moechs/nginx-sticky-module-ng.git \
+    && git clone --depth=1 https://github.com/google/ngx_brotli.git \
+    && cd ngx_brotli \
+    && git fetch --depth=1 origin 63ca02abdcf79c9e788d2eedcc388d2335902e52 \
+    && git reset --hard FETCH_HEAD \
+    && git submodule update --init --recursive --depth=1 \
     && cd /tmp/openresty-${RESTY_VERSION} \
     && nginx_version="$(printf '%s\n' "${RESTY_VERSION}" | cut -d. -f1-3)" \
     && nginx_src="$(find bundle -maxdepth 1 -type d -name 'nginx-*' -print -quit)" \
@@ -231,59 +288,21 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
              || { echo "ERROR: Failed to apply ${patch_file}" >&2; exit 1; }; \
          done; \
        fi \
-    && curl -fSL https://github.com/yaoweibin/ngx_http_substitutions_filter_module/archive/${NGINX_SUBSTITUTIONS}.tar.gz -o ngx_http_substitutions_filter_module-${NGINX_SUBSTITUTIONS}.tar.gz \
-    && tar xzf ngx_http_substitutions_filter_module-${NGINX_SUBSTITUTIONS}.tar.gz \
-    && curl -fSL https://github.com/leev/ngx_http_geoip2_module/archive/${GEOIP2_VERSION}.tar.gz -o ngx_http_geoip2_module-${GEOIP2_VERSION}.tar.gz \
-    && tar xzf ngx_http_geoip2_module-${GEOIP2_VERSION}.tar.gz \
-    && curl -fSL https://github.com/SpiderLabs/ModSecurity-nginx/archive/v${MODSECURITY_VERSION}.tar.gz -o ModSecurity-nginx-${MODSECURITY_VERSION}.tar.gz \
-    && tar xzf ModSecurity-nginx-${MODSECURITY_VERSION}.tar.gz \
-    && sed -i 's#printf("hello")#msc_init()#g' ModSecurity-nginx-${MODSECURITY_VERSION}/config \
-    && curl -fSL https://github.com/vozlt/nginx-module-vts/archive/refs/tags/v${NGINX_VTS_VERSION}.tar.gz -o nginx-module-vts-${NGINX_VTS_VERSION}.tar.gz \
-    && tar xzf nginx-module-vts-${NGINX_VTS_VERSION}.tar.gz \
-    && git clone --depth=1 https://github.com/moechs/nginx-sticky-module-ng.git \
-    && git clone --depth=100 https://github.com/google/ngx_brotli.git \
-    && cd ngx_brotli && git reset --hard 63ca02abdcf79c9e788d2eedcc388d2335902e52 && git submodule init && git submodule update && cd - \
-    && cd bundle/LuaJIT-*/ \
-    && make -j${RESTY_J} TARGET_STRIP=@: CCDEBUG=-g XCFLAGS='-DLUAJIT_NUMMODE=2 -DLUAJIT_ENABLE_LUA52COMPAT' CC=cc PREFIX=/usr/local/openresty/luajit \
-    && make install PREFIX=/usr/local/openresty/luajit \
-    && cd /tmp \
-    && git clone -n https://github.com/owasp-modsecurity/ModSecurity.git \
-    && cd ModSecurity/ \
-    && git checkout ${MODSECURITY_LIB_VERSION} \
-    && git submodule update --init --recursive \
-    && sed -i '115i LUA_CFLAGS=\"${LUA_CFLAGS} -DWITH_LUA_JIT_2_1\"' build/lua.m4 \
-    && sed -i '117i AC_SUBST(LUA_CFLAGS)' build/lua.m4 \
-    && sed -i '10i LUA_POSSIBLE_LIB_NAMES="luajit"' build/lua.m4 \
-    && sh build.sh \
-    && ./configure \
-      --with-lua=/usr/local/openresty/luajit \
-      --with-pcre2=/usr/local/openresty/pcre2 \
-      --with-yajl=/usr \
-      --disable-doxygen-doc \
-      --disable-doxygen-html \
-      --disable-examples \
-    && make -j${RESTY_J} \
-    && make -j${RESTY_J} install \
-    && mkdir -p /etc/nginx/modsecurity \
-    && cp unicode.mapping /etc/nginx/modsecurity/unicode.mapping \
-    && cd /tmp/openresty-${RESTY_VERSION} \
     && sed -i 's#$ngx_prefix = "$prefix/nginx";#$ngx_prefix = "/etc/nginx";#g' configure \
     && echo ./configure -j${RESTY_J} ${_RESTY_CONFIG_DEPS} ${RESTY_CONFIG_OPTIONS} ${RESTY_CONFIG_OPTIONS_MORE} ${RESTY_LUAJIT_OPTIONS} ${RESTY_PCRE_OPTIONS} \
     && eval ./configure -j${RESTY_J} ${_RESTY_CONFIG_DEPS} ${RESTY_CONFIG_OPTIONS} ${RESTY_CONFIG_OPTIONS_MORE} ${RESTY_LUAJIT_OPTIONS} ${RESTY_PCRE_OPTIONS} \
     && make -j${RESTY_J} \
     && make -j${RESTY_J} install \
-    && setcap    cap_net_bind_service=+ep /usr/sbin/nginx \
-    && setcap -v cap_net_bind_service=+ep /usr/sbin/nginx \
-    && setcap    cap_net_bind_service=+ep /usr/bin/dumb-init \
-    && setcap -v cap_net_bind_service=+ep /usr/bin/dumb-init \
     && cd /tmp \
-    && sed -i 's#\\bopenresty/(\\d+(?:\\.\\d+){3})#\\b(?:openresty|OWS)/(\\d+(?:\\.\\d+){3})#' /usr/local/openresty/bin/opm \
+    && rm -rf /tmp/*
+
+RUN sed -i 's#\\bopenresty/(\\d+(?:\\.\\d+){3})#\\b(?:openresty|OWS)/(\\d+(?:\\.\\d+){3})#' /usr/local/openresty/bin/opm \
     && grep -q 'OWS' /usr/local/openresty/bin/opm \
     && perl -c /usr/local/openresty/bin/opm \
     && for pkg in ${LUA_RESTY_PACKAGES};do opm get ${pkg};done \
     && mkdir -p /etc/nginx \
     && cd /etc/nginx/ \
-    && git clone -b ${OWASP_MODSECURITY_CRS_VERSION} https://github.com/coreruleset/coreruleset \
+    && git clone --depth=1 --branch ${OWASP_MODSECURITY_CRS_VERSION} https://github.com/coreruleset/coreruleset \
     && mv coreruleset owasp-modsecurity-crs && cd owasp-modsecurity-crs \
     && mv crs-setup.conf.example crs-setup.conf \
     && mv rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf.example rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf \
@@ -310,14 +329,70 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
     && find /usr/local/openresty/pcre2 -type f -perm -u+x -exec strip --strip-unneeded '{}' \; \
     && find /usr/local/openresty/luajit -type f -perm -u+x -exec strip --strip-unneeded '{}' \; \
     && find /usr/local/openresty/nginx -type f -perm -u+x -exec strip --strip-unneeded '{}' \; \
-    && cd /tmp \
     && apk del .build-deps \
-    && rm -rf /tmp/* \
     && rm -rf /var/cache/apk/* /var/log/apk.log /etc/nginx/logs \
-    && ln -sf /usr/share/zoneinfo/${TZ} /etc/localtime \
-    && ln -sf /dev/stdout /var/log/openresty/access.log \
-    && ln -sf /dev/stderr /var/log/openresty/error.log \
-    && ln -sf /var/log/openresty /etc/nginx/logs \
+    && mkdir -p /usr/local/data \
+    && curl -fSL --retry 3 --retry-delay 2 $(curl -s https://api.github.com/repos/metowolf/qqwry.dat/releases/latest|jq -r '.assets[0].browser_download_url') -o /usr/local/data/qqwry.dat \
+    && mmdb=$(curl -s https://api.github.com/repos/P3TERX/GeoLite.mmdb/releases/latest) \
+    && curl -fSL --retry 3 --retry-delay 2 $(echo $mmdb|jq -r '.assets[0].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[0].name') \
+    && curl -fSL --retry 3 --retry-delay 2 $(echo $mmdb|jq -r '.assets[1].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[1].name') \
+    && curl -fSL --retry 3 --retry-delay 2 $(echo $mmdb|jq -r '.assets[2].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[2].name') \
+    && curl -fSL --retry 3 --retry-delay 2 https://github.com/pangongzi/phone/raw/master/src/data/phone.dat -o /usr/local/data/phone.dat
+
+FROM ${RESTY_IMAGE_BASE}:${RESTY_IMAGE_TAG}
+
+ARG TZ=Asia/Shanghai
+
+ENV TZ=${TZ}
+# Add additional binaries into PATH for convenience
+ENV PATH=$PATH:/usr/local/openresty/luajit/bin:/usr/local/openresty/nginx/sbin:/usr/local/openresty/bin
+
+ENV PKG_CONFIG_PATH=/usr/local/openresty/luajit/lib/pkgconfig:/usr/local/openresty/pcre2/lib/pkgconfig:/usr/local/modsecurity/lib/pkgconfig:/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig:/usr/lib/pkgconfig:/usr/share/pkgconfig
+
+# Add LuaRocks paths
+# If OpenResty changes, these may need updating:
+#    /usr/local/openresty/bin/resty -e 'print(package.path)'
+#    /usr/local/openresty/bin/resty -e 'print(package.cpath)'
+ENV LUA_PATH="/etc/nginx/lua/?.ljbc;/usr/local/openresty/site/lualib/?.ljbc;/usr/local/openresty/site/lualib/?/init.ljbc;/usr/local/openresty/lualib/?.ljbc;/usr/local/openresty/lualib/?/init.ljbc;/etc/nginx/lua/?.lua;/usr/local/openresty/site/lualib/?.lua;/usr/local/openresty/site/lualib/?/init.lua;/usr/local/openresty/lualib/?.lua;/usr/local/openresty/lualib/?/init.lua;./?.lua;/usr/local/openresty/luajit/share/luajit-2.1/?.lua;/usr/local/share/lua/5.1/?.lua;/usr/local/share/lua/5.1/?/init.lua;/usr/local/openresty/luajit/share/lua/5.1/?.lua;/usr/local/openresty/luajit/share/lua/5.1/?/init.lua"
+ENV LUA_CPATH="/etc/nginx/lua/?.so;/usr/local/openresty/site/lualib/?.so;/usr/local/openresty/lualib/?.so;./?.so;/usr/local/lib/lua/5.1/?.so;/usr/local/openresty/luajit/lib/lua/5.1/?.so;/usr/local/lib/lua/5.1/loadall.so;/usr/local/openresty/luajit/lib/lua/5.1/?.so"
+
+RUN apk add --no-cache \
+        bash \
+        ca-certificates \
+        curl \
+        diffutils \
+        dumb-init \
+        gd \
+        geoip \
+        jq \
+        libcurl \
+        libgcc \
+        libmaxminddb-libs \
+        libstdc++ \
+        libxslt \
+        perl \
+        tzdata \
+        unzip \
+        util-linux \
+        wget \
+        yajl \
+        zlib \
+    && rm -rf /var/cache/apk/* /var/log/apk.log
+
+COPY --from=builder /usr/sbin/nginx /usr/sbin/nginx
+COPY --chown=nobody:nobody --from=builder /usr/local/openresty/ /usr/local/openresty/
+COPY --from=builder /usr/local/modsecurity/ /usr/local/modsecurity/
+COPY --from=builder /usr/local/lib/libfuzzy.so* /usr/local/lib/
+COPY --chown=nobody:nobody --from=builder /etc/nginx/ /etc/nginx/
+COPY --from=builder /usr/local/data/ /usr/local/data/
+
+RUN apk add --no-cache --virtual .caps libcap \
+    && setcap    cap_net_bind_service=+ep /usr/sbin/nginx \
+    && setcap -v cap_net_bind_service=+ep /usr/sbin/nginx \
+    && setcap    cap_net_bind_service=+ep /usr/bin/dumb-init \
+    && setcap -v cap_net_bind_service=+ep /usr/bin/dumb-init \
+    && apk del .caps \
+    && rm -rf /var/cache/apk/* /var/log/apk.log \
     && mkdir -p /opt/modsecurity/var/log /opt/modsecurity/var/upload /opt/modsecurity/var/audit \
         /var/log/audit /var/log/openresty /var/run/openresty /data/web /usr/local/data \
         /var/cache/openresty/client_body_temp \
@@ -328,20 +403,15 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
         /var/cache/openresty/proxy_cache \
         /var/cache/openresty/auth_cache \
         /etc/nginx/sets \
+    && ln -sf /usr/share/zoneinfo/${TZ} /etc/localtime \
+    && ln -sf /dev/stdout /var/log/openresty/access.log \
+    && ln -sf /dev/stderr /var/log/openresty/error.log \
+    && ln -sf /var/log/openresty /etc/nginx/logs \
     && chown -R nobody:nobody /opt/modsecurity \
         /data \
         /var/log \
         /var/cache/openresty \
-        /var/run/openresty \
-        /usr/local/openresty \
-        /etc/nginx \
-    && curl -fSL $(curl -s https://api.github.com/repos/metowolf/qqwry.dat/releases/latest|jq -r '.assets[0].browser_download_url') -o /usr/local/data/qqwry.dat \
-    && mmdb=$(curl -s https://api.github.com/repos/P3TERX/GeoLite.mmdb/releases/latest) \
-    && curl -fSL $(echo $mmdb|jq -r '.assets[0].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[0].name') \
-    && curl -fSL $(echo $mmdb|jq -r '.assets[1].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[1].name') \
-    && curl -fSL $(echo $mmdb|jq -r '.assets[2].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[2].name') \
-    && curl -fSL https://github.com/pangongzi/phone/raw/master/src/data/phone.dat -o /usr/local/data/phone.dat \
-    && echo Done!
+        /var/run/openresty
 
 # Copy nginx configuration files
 COPY nginx/ /etc/nginx/

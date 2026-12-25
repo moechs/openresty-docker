@@ -45,12 +45,15 @@ jobs:
         with:
           username: '${{ secrets.DOCKERHUB_USERNAME }}'
           password: '${{ secrets.DOCKERHUB_TOKEN }}'
+      - name: Set build parallelism
+        run: echo "RESTY_J=$(nproc)" >> "$GITHUB_ENV"
       - id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: 'linux/${{ matrix.arch }}'
           labels: '${{ steps.meta.outputs.labels }}'
+          build-args: 'RESTY_J=${{ env.RESTY_J }}'
           provenance: false
           outputs: 'type=image,name=${{ env.MAIN_IMAGE }},push-by-digest=true,name-canonical=true,push=true'
           cache-from: 'type=gha,scope=openresty-${{ matrix.arch }}'
