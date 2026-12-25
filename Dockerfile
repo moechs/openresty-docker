@@ -340,7 +340,7 @@ RUN cd /tmp && apk add --no-cache --virtual .build-deps \
     && curl -fSL $(echo $mmdb|jq -r '.assets[0].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[0].name') \
     && curl -fSL $(echo $mmdb|jq -r '.assets[1].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[1].name') \
     && curl -fSL $(echo $mmdb|jq -r '.assets[2].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[2].name') \
-    && curl -fSL https://github.com/xluohome/phonedata/raw/master/phone.dat -o /usr/local/data/phone.dat \
+    && curl -fSL https://github.com/pangongzi/phone/raw/master/src/data/phone.dat -o /usr/local/data/phone.dat \
     && echo Done!
 
 # Copy nginx configuration files
