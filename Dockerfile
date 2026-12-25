@@ -337,7 +337,7 @@ RUN sed -i 's#\\bopenresty/(\\d+(?:\\.\\d+){3})#\\b(?:openresty|OWS)/(\\d+(?:\\.
     && curl -fSL --retry 3 --retry-delay 2 $(echo $mmdb|jq -r '.assets[0].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[0].name') \
     && curl -fSL --retry 3 --retry-delay 2 $(echo $mmdb|jq -r '.assets[1].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[1].name') \
     && curl -fSL --retry 3 --retry-delay 2 $(echo $mmdb|jq -r '.assets[2].browser_download_url') -o /usr/local/data/$(echo $mmdb|jq -r '.assets[2].name') \
-    && curl -fSL --retry 3 --retry-delay 2 https://github.com/pangongzi/phone/raw/master/src/data/phone.dat -o /usr/local/data/phone.dat
+    && curl -fSL --retry 3 --retry-delay 2 https://github.com/jieeit/phone/raw/main/src/data/phone.dat -o /usr/local/data/phone.dat
 
 FROM ${RESTY_IMAGE_BASE}:${RESTY_IMAGE_TAG}
 

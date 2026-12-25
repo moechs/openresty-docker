@@ -1,14 +1,33 @@
-local phone  = require 'tools.phone'
 local pretty = require 'resty.prettycjson'
-
-local concat = table.concat
+local phone  = require 'tools.phone'
 
 local _M = {}
 
-local function fail(status, msg)
-    ngx.status = status
-    ngx.header.content_type = 'text/plain'
-    ngx.say(msg)
+local last_err_log_at = 0
+
+local function log_error(...)
+    local now = ngx.now and ngx.now() or os.time()
+    if now - last_err_log_at >= 1 then
+        last_err_log_at = now
+        ngx.log(ngx.ERR, ...)
+    end
+end
+
+local function respond(status, payload, text)
+    if ngx.var.format == 'json' then
+        local body, err = pretty(payload, '\n', '  ')
+        if not body then
+            log_error('phone response encode failed: ', err)
+            status, body = 500, '{"error":"internal error"}'
+        end
+        ngx.status = status
+        ngx.header.content_type = 'application/json; charset=utf-8'
+        ngx.say(body)
+    else
+        ngx.status = status
+        ngx.header.content_type = 'text/plain'
+        ngx.say(text)
+    end
 end
 
 function _M.handle()
@@ -16,29 +35,24 @@ function _M.handle()
     local rec, err = phone.find(num)
 
     if err then
-        ngx.log(ngx.ERR, 'phone lookup failed: ', err)
-        return fail(500, '500')
+        log_error('phone lookup failed: ', err)
+        return respond(500, { error = 'internal error' }, '500')
     end
     if not rec then
-        return fail(404, '404')
+        return respond(404, { error = 'not found' }, '404')
     end
 
-    if ngx.var.format == 'json' then
-        ngx.header.content_type = 'application/json'
-        ngx.say(pretty({
-            PhoneNum = num,
-            Province = rec.province,
-            City     = rec.city,
-            AreaZone = rec.area,
-            ZipCode  = rec.zip,
-            CardType = rec.carrier,
-        }, '\n', '  '))
-    else
-        ngx.header.content_type = 'text/plain'
-        ngx.say(num, '\t', concat({
-            rec.province, rec.city, rec.zip, rec.area, rec.carrier,
-        }, '|'))
+    local carrier = rec.operator
+    if rec.virtual_operator ~= '' then
+        carrier = rec.virtual_operator .. '(' .. rec.operator .. ')'
     end
+
+    return respond(200, {
+        PhoneNum = num,
+        Province = rec.province,
+        City     = rec.city,
+        CardType = carrier,
+    }, num .. '\t' .. rec.province .. '|' .. rec.city .. '|' .. carrier)
 end
 
 return _M
