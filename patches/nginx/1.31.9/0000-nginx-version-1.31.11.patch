@@ -1,0 +1,15 @@
+diff --git a/src/core/nginx.h b/src/core/nginx.h
+index 416a007..9a0de7d 100644
+--- a/src/core/nginx.h
++++ b/src/core/nginx.h
+@@ -11,7 +11,7 @@
+ 
+-#define nginx_version      1031009
+-#define NGINX_VERSION      "1.31.9"
+-#define NGINX_VER          "openresty/" NGINX_VERSION ".1"
++#define nginx_version      1031011
++#define NGINX_VERSION      "1.31.11"
++#define NGINX_VER          "OWS/" NGINX_VERSION ".1"
+ 
+ #ifdef NGX_BUILD
+ #define NGINX_VER_BUILD    NGINX_VER " (" NGX_BUILD ")"
