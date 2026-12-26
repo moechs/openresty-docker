@@ -9,25 +9,25 @@ local re_find = ngx.re.find
 local lower, byte, sub = string.lower, string.byte, string.sub
 local concat = table.concat
 
--- ===== 可调配置 =====
-local NAMESERVERS   = { "1.1.1.1", "8.8.8.8" }
-local ALLOWED_PORTS = { [80]=true, [443]=true, [8080]=true, [8443]=true }  -- 设为 nil 则不限制
--- 本机公网 IP、K8s Service/Pod 网段等，按实际环境填写，防止代理访问自己
-local EXTRA_BLOCK   = {
-  -- "203.0.113.10/32",
+-- Config: /etc/nginx/lua/ssrf_config.lua (defaults below)
+local CONFIG_PATH = "/etc/nginx/lua/ssrf_config.lua"
+local default_cfg = {
+  nameservers   = { "1.1.1.1", "8.8.8.8" },
+  allowed_ports = { [80]=true, [443]=true, [8080]=true, [8443]=true },
+  -- Default blocked CIDRs; config block_list replaces this list
+  block_list    = {
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
+    "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+    "224.0.0.0/4", "240.0.0.0/4",
+    "::1/128", "fc00::/7", "fe80::/10", "::ffff:0:0/96",
+  },
+  extra_block   = {},
 }
+local cfg
 
-local BLOCK_LIST = {
-  "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
-  "169.254.0.0/16",
-  "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
-  "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
-  "224.0.0.0/4", "240.0.0.0/4",
-  "::1/128", "fc00::/7", "fe80::/10", "::ffff:0:0/96",
-}
-for _, c in ipairs(EXTRA_BLOCK) do BLOCK_LIST[#BLOCK_LIST + 1] = c end
-
-local BLOCK = assert(ipmatcher.new(BLOCK_LIST))
+local BLOCK
 
 local HOST_RE = [[^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$]]
 local LOCAL_SUFFIX_RE =
@@ -35,19 +35,44 @@ local LOCAL_SUFFIX_RE =
 
 local cache
 
+local function load_config()
+  local ok, user_cfg = pcall(dofile, CONFIG_PATH)
+  if not ok then
+    ngx.log(ngx.WARN, "ssrf_config load failed: ", tostring(user_cfg), ", using defaults")
+    return default_cfg
+  end
+  if type(user_cfg) ~= "table" then
+    ngx.log(ngx.WARN, "ssrf_config is not a table, using defaults")
+    return default_cfg
+  end
+  return setmetatable(user_cfg, { __index = default_cfg })
+end
+
 function _M.init()
   math.randomseed(ngx.time() + ngx.worker.pid())
+
+  cfg = load_config()
+  local block_list = type(cfg.block_list) == "table" and cfg.block_list or default_cfg.block_list
+  local list = {}
+  for _, c in ipairs(block_list) do list[#list + 1] = c end
+  if cfg.extra_block then
+    for _, c in ipairs(cfg.extra_block) do list[#list + 1] = c end
+  end
+  local block, berr = ipmatcher.new(list)
+  if not block then error("ipmatcher init failed: " .. tostring(berr)) end
+  BLOCK = block
+
   local c, err = mlcache.new("dns", "dns_cache", {
     lru_size = 2000,
     ttl      = 60,
     neg_ttl  = 10,
-    resty_lock_opts = { timeout = 3 },
+    resty_lock_opts = { timeout = 5 },
   })
   if not c then error("mlcache init failed: " .. tostring(err)) end
   cache = c
 end
 
--- ===== 解析并校验目标（access 与 balancer 共用）=====
+-- Validate target (shared by access and balancer)
 local function parse_target()
   local var    = ngx.var
   local raw    = var.myproxy_host
@@ -58,7 +83,7 @@ local function parse_target()
   if #raw > 253 then return nil, "host too long" end
   if scheme ~= "http" and scheme ~= "https" then return nil, "bad scheme" end
 
-  -- map 的结果必须与原始请求行一致，防止各变量解析口径不同
+  -- Ensure map variables match the raw request line
   local prefix = "/" .. scheme .. "://" .. raw
   if sub(var.request_uri or "", 1, #prefix) ~= prefix then
     return nil, "request_uri mismatch"
@@ -70,7 +95,7 @@ local function parse_target()
     port = tonumber(sub(port_s, 2))
     if port > 65535 then return nil, "bad port" end
   end
-  if ALLOWED_PORTS and not ALLOWED_PORTS[port] then return nil, "port not allowed" end
+  if cfg.allowed_ports and not cfg.allowed_ports[port] then return nil, "port not allowed" end
 
   local uri = var.myproxy_uri
   if not uri or uri == "" or byte(uri, 1) ~= 47
@@ -84,7 +109,7 @@ local function parse_target()
   if re_find(host, LOCAL_SUFFIX_RE, "jo") then return nil, "local suffix" end
   if host == lower(var.host or "") then return nil, "self reference" end
 
-  -- 最后一段是纯数字或 0x 开头，说明是 IP 写法：只接受标准点分十进制
+  -- Reject non-standard IP notation; allow dotted decimal only
   local last = host:match("([^.]+)$")
   if re_find(last, [[^(?:\d+|0x[0-9a-f]*)$]], "jo") then
     local a, b, c, d = host:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
@@ -100,7 +125,7 @@ local function parse_target()
   return { host = host, port = port, scheme = scheme }
 end
 
--- 任一 IP 命中黑名单（或无法判断）即视为危险
+-- Fail closed if any IP is blocked or invalid
 local function has_blocked(ips_str)
   for ip in ips_str:gmatch("[^,]+") do
     local hit, err = BLOCK:match(ip)
@@ -109,21 +134,17 @@ local function has_blocked(ips_str)
   return false
 end
 
--- mlcache 回调：返回逗号拼接的 A 记录
+-- mlcache callback: return comma-separated A records
 local function resolve(host)
-  local r, err = dns:new{ nameservers = NAMESERVERS, retrans = 2, timeout = 2000 }
+  local r, err = dns:new{ nameservers = cfg.nameservers, retrans = 2, timeout = 2000 }
   if not r then return nil, "dns init: " .. tostring(err) end
 
   local opts = { qtype = r.TYPE_A }
-  local answers, qerr = r:query(host, opts)
-  if not answers and qerr == "truncated" then
-    answers, qerr = r:tcp_query(host, opts)
-  end
-
+  local answers, qerr = r:query(host, opts)  -- query() handles TCP fallback on truncation
   if not answers then return nil, "dns query: " .. tostring(qerr) end
   if answers.errcode then
-    if answers.errcode == 3 then return nil, nil end   -- NXDOMAIN：负缓存
-    return nil, "dns errcode " .. answers.errcode      -- 其他错误不缓存
+    if answers.errcode == 3 then return nil, nil end   -- NXDOMAIN: negative cache
+    return nil, "dns errcode " .. answers.errcode      -- Other errors: do not cache
   end
 
   local ips, ttl = {}, 300
@@ -146,7 +167,7 @@ local function deny(reason, host)
   return ngx.exit(403)
 end
 
--- ===== access 阶段：校验 + 解析 + 预热缓存 =====
+-- access: validate, resolve, and warm cache
 function _M.access()
   if not cache then
     ngx.log(ngx.ERR, "ssrf_guard not initialized, call init() in init_worker")
@@ -163,7 +184,7 @@ function _M.access()
       ngx.log(ngx.ERR, "dns failed: ", t.host, " ", gerr)
       return ngx.exit(502)
     end
-    if not v then return ngx.exit(502) end        -- NXDOMAIN / 无 A 记录
+    if not v then return ngx.exit(502) end        -- NXDOMAIN or no A records
     ips = v
   end
 
@@ -171,7 +192,7 @@ function _M.access()
   if blocked then return deny("private ip " .. tostring(ip), t.host) end
 end
 
--- ===== balancer 阶段：再次校验并直连 IP（不可 yield，只读缓存）=====
+-- balancer: re-validate and pin peer (no yield, cache only)
 function _M.balance()
   local t, err = parse_target()
   if not t then
@@ -181,7 +202,7 @@ function _M.balance()
 
   local ips = t.ips
   if not ips then
-    -- stale=true：允许使用已校验过的过期值（长下载、slice 子请求）
+    -- Allow stale entries for long downloads / slice subrequests
     local _, _, v = cache:peek("dns:" .. t.host, true)
     if not v then
       ngx.log(ngx.ERR, "balancer: no validated ip for ", t.host)
